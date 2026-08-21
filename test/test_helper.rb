@@ -184,6 +184,14 @@ class T_FormHelper < Test::Unit::TestCase
     assert_equal(nil, i.attributes["checked"])
   end
 
+  def test_checkbox_should_escape_value_attribute
+    f = FormHelper.new({})
+    i = X1(f.checkbox(:foo, "x' autofocus onfocus='alert(1)", :nohidden => true), "/input")
+    assert_equal("x' autofocus onfocus='alert(1)", i.attributes["value"])
+    assert_equal(nil, i.attributes["autofocus"])
+    assert_equal(nil, i.attributes["onfocus"])
+  end
+
   def _test_checkbox_should_be_checked_if_opt_default_given(option_name)
     f = FormHelper.new({})
     i = X1(f.checkbox(:foo, "Bar", {option_name => 'OK', :nohidden => true}), "/input")

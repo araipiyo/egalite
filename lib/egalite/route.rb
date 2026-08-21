@@ -225,7 +225,9 @@ class Route
   end
 
   def link_to(title, params, host = nil, port = nil, scheme = nil)
-    "<a href='#{url_for(params, host, port, scheme)}'>#{title}</a>"
+    href = Rack::Utils.escape_html(url_for(params, host, port, scheme))
+    title = defined?(NonEscapeString) && title.is_a?(NonEscapeString) ? title : Rack::Utils.escape_html(title)
+    "<a href='#{href}'>#{title}</a>"
   end
 end
 end
