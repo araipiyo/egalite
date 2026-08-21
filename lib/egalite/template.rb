@@ -140,7 +140,7 @@ class HTMLTemplate
           value = params[$1][key]
           sel << "<option value='#{key}'#{selected}>"
           sel << escapeHTML(value)
-          sel << "</option>" unless @keitai
+          sel << "</option>"
         }
       end
       sel << "</select>"
