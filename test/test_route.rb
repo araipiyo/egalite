@@ -33,6 +33,9 @@ class DefaultController < Egalite::Controller
   def linkto
     link_to("nya",:controller => :route, :action => :foo, :id => '1', :hoge => :piyo)
   end
+  def linkto_escape
+    link_to("<img src=x onerror=alert(1)>", :controller => :route, :action => :foo)
+  end
   def https
     url_for(:action => :hoge, :scheme => :https)
   end
@@ -161,6 +164,9 @@ class T_Route < Test::Unit::TestCase
     get "/linkto"
     assert last_response.ok?
     assert last_response.body == "<a href='/route/foo/1?hoge=piyo'>nya</a>"
+    get "/linkto_escape"
+    assert last_response.ok?
+    assert last_response.body == "<a href='/route/foo'>&lt;img src=x onerror=alert(1)&gt;</a>"
     get "/route/urltest"
     assert last_response.ok?
     assert last_response.body == "/pathtest/1?hoge=piyo"
