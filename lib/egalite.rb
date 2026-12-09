@@ -20,6 +20,7 @@ class CriticalError < RuntimeError
 end
 
 module Egalite
+  autoload :EHTMLTemplate, 'egalite/ehtml_template'
   class UserError < RuntimeError
     # ユーザーの手順によるエラーを記録する。ログに残らない。
   end
@@ -719,14 +720,14 @@ class Handler
       # apply on_html_load filter
       html = controller.filter_on_html_load(html, htmlfile)
       
-      # apply html template
-      template = @template_engine.new
-      template.controller = controller
-
       s = Time.now
-      template.handleTemplate(html,values) { |values|
-        inner_dispatch(req,values)[2].join("")
-      }
+      if File.extname(htmlfile) == '.ehtml'
+        html = EHTMLTemplate.new(htmlfile, controller: controller).render(html, values)
+      else
+        template = @template_engine.new
+        template.controller = controller
+        template.handleTemplate(html, values) { |options| inner_dispatch(req, options)[2].join("") }
+      end
       t = Time.now - s
       
       html = controller.after_filter_html(html)

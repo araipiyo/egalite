@@ -11,7 +11,6 @@ end
 group :test do
   gem 'dkim', '~> 1.1'
   gem 'rack-test', '~> 2.3'
-  gem 'rexml', '~> 3.4'
   gem 'sequel', '~> 5.0'
   gem 'simplecov', '~> 1.3'
   gem 'sqlite3', '~> 2.10'

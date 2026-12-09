@@ -1,0 +1,17 @@
+<html lang="ja">
+<head><title>表示名のプレビュー</title></head>
+<body>
+<main>
+  <h1>こんにちは、{{ name }}さん</h1>
+  <form action="/ehtmlpreview" method="post">
+    <label>表示名 <input name="name" value="{{ name }}" /></label>
+    <button type="submit">表示する</button>
+  </form>
+  <ul>
+    <group name="links">
+      <li><a href="{{ path }}">{{ label }}</a></li>
+    </group>
+  </ul>
+</main>
+</body>
+</html>
