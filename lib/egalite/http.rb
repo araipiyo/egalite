@@ -32,9 +32,9 @@ module Egalite
       if options[:basic_auth]
         u = options[:basic_auth][0]
         pw = options[:basic_auth][1]
-        b = ["#{u}:#{pw}"].pack("m")
+        encoded = ["#{u}:#{pw}"].pack("m0")
         options[:header] ||= {}
-        options[:header]["Authorization"] = "Basic #{b}".chop
+        options[:header]["Authorization"] = "Basic #{encoded}"
       end
     end
     def self.parse_response(response)
