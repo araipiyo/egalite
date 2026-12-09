@@ -1,5 +1,6 @@
 
 class EgaliteErrorController < Egalite::Controller
+  @@password = nil
   def self.password=(pass)
     @@password=pass
   end
@@ -21,7 +22,7 @@ class EgaliteErrorController < Egalite::Controller
               "<form action='detail'>エラー番号: <input type='text' name='id'><input type='submit'></form>",
       ]) + "</body></html>")
   end
-  def display(recs)
+  private def display(recs)
     hb = Egalite::HTMLTagBuilder
     raw("<body><html>" +
       table_by_array(
@@ -31,7 +32,7 @@ class EgaliteErrorController < Egalite::Controller
            rec[:count],
            rec[:text][0..50],
            rec[:url][0..50],
-           hb.a(url_for(:action => :delete, :id => rec[:md5]),'削除'),
+           raw("<form method='post' action='#{Rack::Utils.escape_html(url_for(:action => :delete, :id => rec[:md5]))}'><button>削除</button></form>"),
           ]
         }
       ) + "</body></html>")
@@ -46,10 +47,11 @@ class EgaliteErrorController < Egalite::Controller
   end
   def security(lim)
     lim ||= 100
-    display(@@database.fetch("SELECT md5, text, url, count(*) as count FROM logs WHERE checked_at is null AND severity == 'security' GROUP BY md5, text, url ORDER BY count(*) DESC LIMIT ?",lim.to_i))
+    display(@@database.fetch("SELECT md5, text, url, count(*) as count FROM logs WHERE checked_at is null AND severity = 'security' GROUP BY md5, text, url ORDER BY count(*) DESC LIMIT ?",lim.to_i))
   end
   def group(md5)
     rec = @@database[:logs].filter(:md5 => md5).first
+    return notfound unless rec
     raw("<html><body>"+Egalite::HTMLTagBuilder.ul([
       rec[:md5],
       rec[:url],
@@ -57,6 +59,9 @@ class EgaliteErrorController < Egalite::Controller
     ]) +"</body></html>")
   end
   def delete(md5)
+    request = req.rack_request
+    return [405, {'allow' => 'POST'}, []] unless request.post?
+    return [403, {}, []] unless request.get_header('HTTP_ORIGIN') == request.base_url
     @@database[:logs].filter(:md5 => md5).update(:checked_at => Time.now)
     redirect :action => nil
   end

@@ -79,6 +79,28 @@ class T_Session < Test::Unit::TestCase
     assert last_response.headers['location'] == "/session/login"
     assert last_response.headers['set-cookie'].blank?
   end
+  def test_persisted_session_lifetime_and_logout
+    db = Sequel.sqlite
+    Egalite::SessionSequel.create_table(db)
+    make_session = lambda do
+      Egalite::SessionSequel.new(Struct.new(:db).new(db), {}, :individual_expire => true)
+    end
+
+    original = make_session.call
+    original.create(:expire_sec => 60)
+    credential = original.sstr
+    assert_match(/\A\d+_[a-f0-9]{32}\z/, credential)
+    assert_equal true, original.cookie[:httponly]
+    assert make_session.call.load_from_param(credential)
+
+    db[:sessions].update(:updated_at => Time.now - 120)
+    assert_false make_session.call.load_from_param(credential)
+    original.delete
+    assert_nil original.sstr
+    assert_nil original[:expire_sec]
+    assert_false original.save
+  end
+
   def test_abstract_session
     session = Egalite::Session.new(nil,nil)
     assert_raise(NotImplementedError) { session.create }

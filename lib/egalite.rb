@@ -28,38 +28,55 @@ module Egalite
   end
 
   module AccessLogger
-   @@io = nil
-   @@time = nil
-   @@lock = Monitor.new
-   class <<self
-    def io=(io)
-      @@io=io
-    end
-    def _open
-      @@dir = dir
-      @@time = Time.now
-      fn = sprintf("egaliteaccess-%04d-%02d-%02d-p%d.log", @@time.year, @@time.month, @@time.mday, Process.pid)
-      @@io = open(File.join(dir,fn), "a")
-    end
-    def open(dir)
-      @@dir = dir
-      yield
-    ensure
-      @@io.close if @@io
-    end
-    def write(line)
-      return nil unless @@io
-      
-      @@lock.synchronize {
-        if @@time and (@@time.mday != Time.now.mday)
-          ## log rotation
-          @@io.close
-          _open
+    LogFile = Struct.new(:directory, :date, :io)
+    private_constant :LogFile
+    @files = []
+    @lock = Monitor.new
+
+    class << self
+      def io=(io)
+        @lock.synchronize { @io = io }
+      end
+
+      def open(dir)
+        log = @lock.synchronize do
+          file = open_log(dir, Date.today)
+          @files << file
+          file
         end
-        @@io.puts(line)
-      }
+        begin
+          yield
+        ensure
+          @lock.synchronize do
+            @files.delete(log)
+            log.io.close
+          end
+        end
+      end
+
+      def write(line)
+        @lock.synchronize do
+          log = @files.last
+          return @io&.puts(line) unless log
+
+          today = Date.today
+          if log.date != today
+            replacement = open_log(log.directory, today)
+            log.io.close
+            log.io = replacement.io
+            log.date = today
+          end
+          log.io.puts(line)
+        end
+      end
+
+      private
+
+      def open_log(directory, date)
+        filename = "egaliteaccess-#{date.iso8601}-p#{Process.pid}.log"
+        LogFile.new(directory, date, File.open(File.join(directory, filename), "a"))
+      end
     end
-   end
   end
   
   class DebugLogger
@@ -136,7 +153,7 @@ module Egalite
     def catch_exception(sendmail = false, hash = {})
       begin
         yield
-      rescue Exception => e
+      rescue StandardError, SecurityError => e
         ErrorLogger.write_exception(e, hash, sendmail)
         if @@do_not_catch
           raise e
@@ -206,14 +223,11 @@ class Controller
     ext = File.extname(path)[1..-1]
 
     if File.file?(path) && File.readable?(path)
-      s = nil
-      open(path, "rb") { |file|
-        s = file.read
-      }
+      s = File.binread(path)
       return [200, {
          "Last-Modified"  => File.mtime(path).rfc822,
          "Content-Type"   => content_type || MIME_TYPES[ext] || "text/plain",
-         "Content-Length" => File.size(path).to_s
+         "Content-Length" => s.bytesize.to_s
        }, [s]]
     else
       return [404, {"Content-Type" => "text/plain"}, ["File not found\n"]]
@@ -314,29 +328,45 @@ class Controller
 end
 
 module CSRFFilter
-  def after_filter_return_value(response) # right after controller
-    p "CSRFFilter"
-    if session and session.sstr and response.is_a?(Hash)
-      response.merge(:csrf => session.sstr)
-    elsif session and session.sstr and response.is_a?(Sequel::Model)
-      response[:csrf] = session.sstr
+  def self.token_for(session)
+    key = session&.sstr
+    OpenSSL::HMAC.hexdigest('SHA256', key, 'egalite.csrf.v1') if key && !key.empty?
+  end
+
+  def self.valid_request?(req, action)
+    request = req.rack_request
+    if %w[GET HEAD OPTIONS].include?(request.request_method)
+      return !action.to_s.match?(/(?:\A|_)(?:post|put|patch|delete)\z/i)
+    end
+
+    origin = request.get_header('HTTP_ORIGIN')
+    return false if origin && origin != request.base_url
+    return false if request.get_header('HTTP_SEC_FETCH_SITE') == 'cross-site'
+
+    expected = token_for(req.session)
+    return false unless expected
+    supplied = request.get_header('HTTP_X_CSRF_TOKEN') || request.POST['csrf']
+    supplied.is_a?(String) && Rack::Utils.secure_compare(expected, supplied)
+  end
+
+  def after_filter_return_value(response)
+    response = super
+    token = CSRFFilter.token_for(session)
+    return response unless token
+
+    if response.is_a?(Hash)
+      response.merge(:csrf => token)
+    elsif defined?(Sequel::Model) && response.is_a?(Sequel::Model)
+      response[:csrf] = token
       response
     else
       response
     end
   end
 end
+
 class CSRFController < Controller
-  def after_filter_return_value(response) # right after controller
-    if session and session.sstr and response.is_a?(Hash)
-      response.merge(:csrf => session.sstr)
-    elsif session and session.sstr and response.is_a?(Sequel::Model)
-      response[:csrf] = session.sstr
-      response
-    else
-      response
-    end
-  end
+  include CSRFFilter
 end
 
 class EgaliteError < RuntimeError
@@ -443,6 +473,7 @@ class Request
 end
 
 class Handler
+  attr_reader :template_engine
   attr_accessor :routes
   
   def initialize(opts = {})
@@ -462,7 +493,7 @@ class Handler
     @profile_logger = opts[:profile_logger]
     @notfound_template = opts[:notfound_template]
     if opts[:error_template_file]
-      @error_template = File.open(opts[:error_template_file]).read
+      @error_template = File.read(opts[:error_template_file])
     else
       @error_template = opts[:error_template]
     end
@@ -480,7 +511,7 @@ class Handler
   def load_template(tmpl)
     # to expand: template caching
     if File.file?(tmpl) && File.readable?(tmpl)
-      open(tmpl) { |f| f.read }
+      File.read(tmpl)
     else
       nil
     end
@@ -524,11 +555,14 @@ class Handler
     controllername = 'Default' if controllername.blank?
     
     kontroller = Object.const_get(controllername+'Controller') rescue nil
-    return nil unless kontroller
+    return nil unless kontroller.is_a?(Class) && kontroller < Controller
     
     controller = kontroller.new
     method = method.downcase
     
+    suffix = action[/_(get|head|post|put|patch|delete|options)\z/, 1]
+    return nil if suffix && suffix != method
+
     unless controller.respond_to?(action)
       if controller.respond_to?("#{action}_#{method}")
         action = "#{action}_#{method}"
@@ -548,7 +582,7 @@ class Handler
     "<html><body>",
     "<h1>Internal server error.</h1>"
     ]
-    if ShowException
+    if defined?(ShowException) && ShowException
       html += [
         "<p>Exception: #{escape_html(e.to_s)}</p>",
         "<h2>Back trace</h2>",
@@ -590,6 +624,10 @@ class Handler
     controller.env = @env
     controller.req = req
     controller.params = req.params
+    if controller.is_a?(CSRFFilter)
+      req.rack_request.set_header('egalite.csrf_protected', true)
+      return forbidden unless CSRFFilter.valid_request?(req, action)
+    end
     
     before_filter_result = controller.before_filter
     if before_filter_result != true
@@ -682,21 +720,25 @@ class Handler
     routing_methods = first_call && method == 'HEAD' ? [method, 'GET'] : [method]
     route = nil
     routing_methods.each do |routing_method|
-      route = @routes.find do |candidate|
-        puts "Routing: matching: #{candidate.inspect}" if RouteDebug
+      @routes.each do |definition|
+        candidate = definition.clone(freeze: false)
+        puts "Routing: matching: #{candidate.inspect}" if defined?(RouteDebug) && RouteDebug
         route_result = candidate.match(path)
         next unless route_result
 
         (controller_name, action_name, path_params, prmhash) = route_result
-        puts "Routing: pre-matched: #{route_result.inspect}" if RouteDebug
+        puts "Routing: pre-matched: #{route_result.inspect}" if defined?(RouteDebug) && RouteDebug
         (controller, action) = get_controller(controller_name, action_name, routing_method)
-        controller
+        if controller
+          route = candidate
+          break
+        end
       end
       break if route
     end
     return display_notfound unless controller
 
-    puts "Routing: matched: #{controller.class} #{action}" if RouteDebug
+    puts "Routing: matched: #{controller.class} #{action}" if defined?(RouteDebug) && RouteDebug
     params = prmhash.merge(params)
     
     req.route = route
@@ -724,7 +766,7 @@ class Handler
       t = Time.now - req.time
       log = [req.time.iso8601, req.ipaddr, t, req.url, req.referrer]
       log += controller.log_values.to_a
-      line = log.map {|s| s.to_s.gsub(/\t/,'')}.join("\t").gsub(/\n/,'')
+      line = log.map {|s| s.to_s.delete("\t\r\n")}.join("\t")
       AccessLogger.write(line)
     end
     res
@@ -791,6 +833,7 @@ private
       status, headers, body = res.to_a
       headers = Rack::Headers[headers] unless headers.is_a?(Rack::Headers)
       body = [body] if body.is_a?(String)
+      headers['cache-control'] = 'private, no-store' if rack_env['egalite.csrf_protected']
 
       puts "after-cookie: #{headers['set-cookie'].inspect}" if @opts[:cookie_debug]
 
@@ -800,7 +843,7 @@ private
       end
       res = [status, headers, body]
       
-     rescue Exception => e
+     rescue StandardError, SecurityError => e
       raise e if $raise_exception
       
       begin
@@ -824,7 +867,7 @@ private
         else
           res = display_internal_server_error(e)
         end
-      rescue Exception => e2
+      rescue StandardError, SecurityError => e2
         res = display_internal_server_error(e2)
       end
     end
@@ -846,7 +889,13 @@ class StaticController < Egalite::Controller
     if path.include?("..") or path =~ /^\//
       return [403, {"Content-Type" => "text/plain"}, ["Forbidden\n"]]
     end
-    path = File.join(env.opts[:static_root], path)
-    send_file(path)
+    root = File.realpath(env.opts[:static_root])
+    resolved = File.realpath(File.join(root, path))
+    unless resolved == root || resolved.start_with?(File.join(root, ''))
+      return [403, {"content-type" => "text/plain"}, ["Forbidden\n"]]
+    end
+    send_file(resolved, MIME_TYPES[File.extname(path).delete_prefix('.')] || "text/plain")
+  rescue Errno::ENOENT, Errno::ENOTDIR, Errno::EACCES, Errno::ELOOP
+    [404, {"content-type" => "text/plain"}, ["File not found\n"]]
   end
 end

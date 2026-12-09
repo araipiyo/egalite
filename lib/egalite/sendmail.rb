@@ -2,7 +2,9 @@
 require 'nkf'
 require 'time'
 require 'net/smtp'
+require 'openssl'
 require 'resolv'
+require 'set'
 
 # mailheaders
 # {
@@ -27,6 +29,8 @@ require 'resolv'
 # 4. hash: { "Hoge Taro" => "hoge@example.com" }
 
 module Sendmail
+ MAX_ATTACHMENT_BYTES = 25_000_000
+
  class AttachmentsTooLarge < RuntimeError
  end
  class QualifiedMailbox < String
@@ -106,15 +110,15 @@ module Sendmail
   def atext_loose; '[0-9a-zA-Z!#$%&\'*+\-/=?\^_`{|}~.]'; end
   
   def check_domain(s)
-    s =~ /\A#{atext}+?(\.#{atext}+?)+\Z/
+    s =~ /\A#{atext}+?(\.#{atext}+?)+\z/
   end
   def check_local_loose(s)
-    s =~ /\A#{atext_loose}+\Z/
+    s =~ /\A#{atext_loose}+\z/
   end
   def parse_addrspec(addrspec)
     # no support for CFWS, FWS, and domain-literal.
     if addrspec[0,1] == '"' # quoted-string
-      addrspec =~ /\A(\".*?[^\\]\")\@(.+)\Z/
+      addrspec =~ /\A(\".*?[^\\]\")\@(.+)\z/
       (local, domain) = [$1, $2]
       return nil if local =~ /[\x00-\x1f\x7f]/
       return nil unless check_domain(domain)
@@ -138,16 +142,16 @@ module Sendmail
   def mailboxlist(value, header = 'Reply-to')
     case value
       when QualifiedMailbox
-        value
+        header_value(value, folded: true)
       when String
-        parse_addrspec(value) ? value : nil
+        parse_addrspec(header_value(value)) ? value : nil
       when Hash
         folding(header, value.map { |name, address|
-          address(address,name)
+          address(header_value(address), header_value(name))
         }.join(', '))
       when Array
         folding(header, value.map { |v|
-          v.is_a?(Array) ? address(v[0],v[1]) : mailboxlist(v,header)
+          v.is_a?(Array) ? address(header_value(v[0]), header_value(v[1])) : mailboxlist(v,header)
         }.join(', '))
       else
         nil
@@ -165,14 +169,13 @@ module Sendmail
       headers[s] = mailboxlist(v,s) if v and v.size >= 1
     }
     
-    headers["Subject"] = encode_unstructured("Subject",params[:subject].to_s) if params[:subject]
+    headers["Subject"] = encode_unstructured("Subject", header_value(params[:subject])) if params[:subject]
     headers["MIME-Version"] = "1.0"
     date = params[:date] || Time.now
-    headers["Date"] = date.is_a?(Time) ? date.rfc822 : date
-    headers["Content-Type"] = params[:content_type]
-    headers["Content-Type"] ||= "text/plain; charset=UTF-8"
+    headers["Date"] = date.is_a?(Time) ? date.rfc822 : header_value(date)
+    headers["Content-Type"] = header_value(params[:content_type] || "text/plain; charset=UTF-8")
     
-    if params[:content_type] =~ /multipart/
+    if headers["Content-Type"] =~ /multipart/
       body = body
     elsif multibyte?(body)
       headers["Content-Transfer-Encoding"] = "base64"
@@ -181,26 +184,44 @@ module Sendmail
       headers["Content-Transfer-Encoding"] = "7bit"
     end
 
-    params[:headers].each_pair { |k,v| headers[k] = v unless headers.key?(k)} if params.key?(:headers)
+    if params[:headers]
+      existing = headers.keys.map(&:downcase).to_set
+      params[:headers].each_pair do |name, value|
+        name = name.to_s
+        raise ArgumentError, 'invalid mail header name' unless name.b.match?(/\A[!-9;-~]+\z/)
+        next unless existing.add?(name.downcase)
+        headers[name] = value
+      end
+    end
 
-    text = [headers.map{|k,v| "#{k}: #{v}"}.join("\n"),body].join("\n\n")
+    fields = headers.map { |name, value| "#{name}: #{header_value(value, folded: true)}" }
+    [fields.join("\n"), body].join("\n\n")
   end
   private
+  def header_value(value, folded: false)
+    text = value.to_s
+    bytes = text.b
+    # RFC 5322 permits newlines only when they continue the same field with whitespace.
+    bytes = bytes.gsub(/\r?\n(?=[ \t])/, '') if folded
+    raise ArgumentError, 'invalid mail header value' if bytes.match?(/[\x00-\x08\x0a-\x1f\x7f]/)
+    text
+  end
   def _extract_addrspec(value)
     case value
       when QualifiedMailbox
-        value =~ /<(#{atext_loose}+?@#{atext_loose}+?)>\Z/
+        header_value(value, folded: true)
+        value =~ /<(#{atext_loose}+?@#{atext_loose}+?)>\z/
         $1
       when String
-        parse_addrspec(value) ? value : nil
+        parse_addrspec(header_value(value)) ? value : nil
       when Hash
         value.values.map { |s|
-          parse_addrspec(s) ? s : nil
+          parse_addrspec(header_value(s)) ? s : nil
         }
       when Array
         value.map { |v|
           if v.is_a?(Array)
-            parse_addrspec(v[0]) ? v[0] : nil
+            parse_addrspec(header_value(v[0])) ? v[0] : nil
           else
             _extract_addrspec(v)
           end
@@ -225,7 +246,7 @@ module Sendmail
     end
   end
   def read_private_key(pem_filename)
-    OpenSSL::PKey::RSA.new(open(pem_filename).read)
+    OpenSSL::PKey::RSA.new(File.binread(pem_filename))
   end
   def send_inner_2(body, params, host, dkim, dkim_params)
     text = message(body, params)
@@ -259,10 +280,13 @@ module Sendmail
     files = [files].flatten
     parts = [mime_part(body)]
     parts += files.map { |f|
-      File.open(f[:tempfile].path, "r") {|tf|
-        binary = tf.read
-        sum_size += binary.size
-        raise AttachmentsTooLarge if sum_size >= 25 * 1000 * 1000
+      File.open(f[:tempfile].path, "rb") {|tf|
+        remaining = MAX_ATTACHMENT_BYTES - sum_size
+        size = tf.stat.size
+        raise AttachmentsTooLarge if size >= remaining
+        binary = tf.read(size) || ''.b
+        raise IOError, 'attachment changed while reading' unless tf.eof?
+        sum_size += binary.bytesize
         mime_part(binary, f[:type], f[:filename])
       }
     }
@@ -299,7 +323,7 @@ module Sendmail
   
   def mime_combine(parts, type = "mixed")
     boundary = OpenSSL::Random.random_bytes(10).unpack('h*')[0]
-    content_type = "multipart/#{type}; boundary=\"#{boundary}\""
+    content_type = "multipart/#{header_value(type)}; boundary=\"#{boundary}\""
     
     body = +""
     parts.each { |part|
@@ -319,9 +343,10 @@ module Sendmail
     end
   end
   def mime_part(body, content_type = nil, filename = nil)
-    content_type = "text/plain; charset=UTF-8" unless content_type
+    content_type = header_value(content_type || "text/plain; charset=UTF-8")
     part = +""
     if filename
+      filename = header_value(filename)
       part << "Content-Type: #{content_type};\n"
       part << mime_header(" name=", filename)
       part << "\n"

@@ -4,8 +4,8 @@ require 'egalite'
 class DefaultController < Egalite::Controller
   def get(name = 'egalite')
     [
-     "hello #{name}.",
-     "cookies = #{cookies.inspect}",
+     "hello #{escape_html(name)}.",
+     "test cookie = #{escape_html(cookies['test'])}",
      "#{url_for(:action => :bar, :params => [:a,:b])}",
      "<a href='test'>template test</a>",
      link_to('params test',:action => :test2, :hoge => "p i y o", "foo[bar][1]" => 1, "foo[bar][2]" => :two),
@@ -20,7 +20,7 @@ class DefaultController < Egalite::Controller
     ]}
   end
   def test2
-    params.inspect
+    escape_html(params.inspect)
   end
   def set_cookie(s)
     cookies['test'] = s

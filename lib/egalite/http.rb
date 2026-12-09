@@ -1,4 +1,5 @@
 require 'uri'
+require 'time'
 require 'net/http'
 require 'net/https'
 
@@ -9,7 +10,8 @@ module Egalite
       http = Net::HTTP.new(uri.host, uri.port)
       if uri.scheme == "https"
         http.use_ssl = true
-        http.verify_mode = OpenSSL::SSL::VERIFY_NONE
+        http.verify_mode = OpenSSL::SSL::VERIFY_PEER
+        http.verify_hostname = true
       end
       if options[:continue_timeout]
         http.continue_timeout = options[:continue_timeout]
@@ -40,8 +42,7 @@ module Egalite
     def self.parse_response(response)
       ret = {}
       ret[:body] = response.body
-      ret[:headers] = response.each {}
-      ret[:headers] = Hash[ret[:headers].map { |k,v|
+      ret[:headers] = Hash[response.to_hash.map { |k,v|
         [k.tr("-","_").downcase.to_sym,v[0]]
       }]
       ret[:headers][:content_length] = ret[:headers][:content_length].to_i
@@ -55,6 +56,7 @@ module Egalite
         params = URI.encode_www_form(params)
       end
       if params.is_a?(String)
+        url = url.dup
         if url =~ /\?/
           url << "&"
         else
@@ -62,16 +64,17 @@ module Egalite
         end
         url << params
       end
+      options = options.merge(header: options[:header]&.dup)
       parse_options(options)
       (http, uri) = parse_url(url, options)
       resp = http.get(uri.request_uri, options[:header])
       parse_response(resp)
     end
     def self.post(url, body = nil, options = {})
-      uri = parse_url(url,options)
       if body.is_a?(Hash)
         body = URI.encode_www_form(body)
       end
+      options = options.merge(header: options[:header]&.dup)
       parse_options(options)
       (http, uri) = parse_url(url, options)
       resp = http.post(uri.request_uri, body, options[:header])

@@ -23,6 +23,8 @@ cd examples/simple
 bundle exec ruby run_webrick.rb
 ```
 
+ローカルでサンプルの例外メッセージとバックトレースをブラウザーに表示するには、起動時に `EGALITE_SHOW_EXCEPTION=1` を指定します。
+
 Rack 3 ではレスポンスヘッダー名を小文字で渡し、複数の Cookie は `set-cookie` の配列として返します。アプリケーションが WEBrick を起動する場合は `rackup` と `webrick` を依存関係に追加し、`Rackup::Handler::WEBrick` を使用してください。
 
 ## 概要
@@ -140,21 +142,33 @@ URL以外で引き渡されるパラメーター(クエリパラメータやPOST
 
 ### 自動CSRF対策機能
 
-egaliteには自動でCSRF対策のチェック値を埋め込む機能が付いています。この機能を有効にすると自動でCSRF対策を行うことができます。
+`Egalite::CSRFController` を継承するか、コントローラに `Egalite::CSRFFilter` を include すると、GET・HEAD・OPTIONS 以外のリクエストで、アクションやフィルターを実行する前にセッション固有のトークンを照合します。セッションが無効な場合やトークンが一致しない場合は 403 を返します。GET・HEAD・OPTIONS のアクションは読み取り専用にしてください。
 
-テンプレートエンジンが勝手にformタグを見つけて、勝手にcsrf情報を埋め込むhiddenタグが付与されます。
+```ruby
+egalite = Egalite::Handler.new(
+  db: db,
+  session_handler: Egalite::SessionSequel,
+  template_engine: Egalite::CSRFTemplate
+)
 
-【注意】外部のサイトにフォームを送信するときにセッション情報が送られてしまいますので、外部のサイトにフォームを送るときは、&lt;form>タグを&lt;form :nocsrf action='hoge' method='POST'>のように記述してください。
+class PagesController < Egalite::CSRFController
+end
+```
 
-有効にする方法は以下の通りです。
+フォーム表示時には有効なセッションが必要です。ログイン前のフォームでは、表示する GET アクションで必要に応じて匿名セッションを作成してください。`CSRFTemplate` は送信先が相対 URL（`/settings` など）または未指定の POST フォームに `csrf` hidden フィールドを付けます。JavaScript や JSON API から送信する場合は、表示時のトークンを `X-CSRF-Token` ヘッダーで渡してください。クエリ文字列のトークンは照合対象外です。 別オリジンを示す Origin ヘッダーや Sec-Fetch-Site: cross-site が付いている更新リクエストは 403 になります。
 
-	egalite = Egalite::Handler.new(
-	  :db => db,
-	  :template_engine => Egalite::CSRFTemplate
-	)
-	
-	class Pages < Egalite::CSRFController
-	end
+外部送信のフォームには `:nocsrf` を指定できます。レイアウトの `base`、別の送信ボタンの `formaction`、JavaScript などで送信先を変更する場合も、外部に送るフォームでは明示的に `:nocsrf` を指定してください。同一オリジンの絶対 URL を指定しているフォームは相対 URL に変更すると、自動挿入を利用できます。
+
+**既存アプリの移行**　旧バージョンで表示したフォームは再読み込みが必要です。セッション Cookie の値を `csrf` として送っていたコードは、フォームに埋め込まれたトークンを使ってください。自動挿入を利用するフォームでは手書きの空の `csrf` フィールドを削除してください。保護対象のレスポンスには `Cache-Control: private, no-store` が付きます。保護対象のコントローラ、および `CSRFTemplate` を用いるハンドラでは `ControllerCache` が無効になります。更新時に共有キャッシュに残っている旧フォームを削除し、セッション情報を外部送信していた場合は該当セッションを失効させてください。
+
+`SessionSequel` が新たに作成するセッションは、データベースの `mac` 列に32文字を保存します。独自スキーマで列幅を制限している場合は事前に広げてください。既存のセッションは有効期限まで利用できます。`:individual_expire` を有効にすると、読み込み時にも保存された `expire_sec` が適用されます。セッション Cookie は既定で HttpOnly になります。JavaScript から Cookie を読んでいたアプリは、必要な状態をサーバーから明示的に渡すよう変更してください。互換性が必要な間は `session_opts: { httponly: false }` を指定できます。
+
+### 通信・ルーティングの互換性
+
+- `Egalite::HTTP` の HTTPS 接続は証明書チェーンとホスト名を検証します。社内 CA を使う場合は、その CA を実行環境の信頼ストアに登録してください。
+- `edit_post` のような HTTP メソッド名を末尾に持つアクションには、対応する HTTP メソッドでアクセスしてください。たとえば編集フォームの送信先は `POST /users/edit` です。
+- `static_root` の外へ出るシンボリックリンクへのアクセスは 403 になります。公開するファイルは配信ディレクトリ内に配置してください。
+- エラーコンソールでログを確認済みにする操作は、同一オリジンの POST に変更しました。自動化している場合は、管理画面のオリジンを `Origin` ヘッダーに指定してください。
 
 ## エラー処理
 

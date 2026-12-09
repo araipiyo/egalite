@@ -12,6 +12,7 @@ class Session
     @expire_after = opts[:expire_after] || (86400 * 30)
     @individual_expire = opts[:individual_expire]
     @secure = opts[:secure] || false
+    @httponly = opts.fetch(:httponly, true)
     @path = opts[:path] || '/'
     @hash = {}
     @loaded = false
@@ -46,10 +47,10 @@ class SessionSequel < Session
       column :expire_sec, :integer    # 任意項目: 個別に有効期限設定可能
     }
   end
-  def expire(t = nil)
+  def expire(t = nil, values = @hash)
     t ||= Time.now
-    if @individual_expire and @hash and @hash[:expire_sec]
-      t + @hash[:expire_sec]
+    if @individual_expire and values and values[:expire_sec]
+      t + values[:expire_sec]
     else
       t + @expire_after
     end
@@ -66,7 +67,8 @@ class SessionSequel < Session
       :value => @sstr,
       :expires => expire,
       :path => @path,
-      :secure => @secure
+      :secure => @secure,
+      :httponly => @httponly
     }
   end
   def sstr
@@ -85,7 +87,7 @@ class SessionSequel < Session
     
     # timeout check
     updated = rec[:updated_at]
-    return false if Time.now > expire(updated)
+    return false unless updated && Time.now < expire(updated, rec)
     
     @sstr = _sstr
     @hash = rec
@@ -108,7 +110,7 @@ class SessionSequel < Session
   end
   def create(hash = nil)
     @sid = @db[@table].insert({})
-    @mac = OpenSSL::Random.random_bytes(8).unpack('h*')[0]
+    @mac = OpenSSL::Random.random_bytes(16).unpack1('H*')
     hash ||= {}
     @db[@table].filter(:id => @sid).update(hash.merge(:mac => @mac,:updated_at => Time.now))
     @hash = @db[@table][:id => @sid]
@@ -124,9 +126,12 @@ class SessionSequel < Session
       :value => nil,
       :expires => Time.now - 3600,
       :path => @path,
-      :secure => @secure
+      :secure => @secure,
+      :httponly => @httponly
     }
     @db[@table].filter(:id => @sid).delete
+    @sstr = @sid = @mac = nil
+    @hash = {}
     @loaded = false
     true
   end
