@@ -18,6 +18,10 @@ class TestController < Egalite::Controller
     raise "param hash isnt okay: #{params[:hash].inspect}" unless params[:hash][:a] == '1' and params[:hash][:b] == '2'
     "okay"
   end
+  def rack_response
+    cookies['sample'] = 'hello world'
+    [200, {'Content-Type' => 'text/html', 'Set-Cookie' => 'existing=kept'}, 'legacy body']
+  end
   def exception
     raise
   end
@@ -68,6 +72,15 @@ class T_Handler < Test::Unit::TestCase
 
   def app
     Egalite::Handler.new
+  end
+  def test_rack_response
+    response = Rack::MockRequest.new(Rack::Lint.new(app)).get('/test/rack_response')
+    assert_equal 200, response.status
+    assert_equal 'legacy body', response.body
+    assert_equal 'text/html; charset=utf-8', response.headers['content-type']
+    assert_equal 'existing=kept', response.headers['set-cookie'].first
+    assert_match(/\Asample=hello\+world; path=\/; expires=/, response.headers['set-cookie'].last)
+    assert_kind_of Time, response.cookies['sample'].expires
   end
   def test_exception
     $raise_exception = false

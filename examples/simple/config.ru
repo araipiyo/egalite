@@ -1,9 +1,4 @@
-#!ruby -Ku
-
-$KCODE='utf8'
-
-require 'rubygems'
-require 'egalite'
+require_relative 'example'
 
 ShowException = true
 RouteDebug = false

@@ -232,7 +232,7 @@ class HTMLTemplate
       key = md1[2]
       
       # recursive-call for each element of array
-      innertext = ""
+      innertext = +""
       case tag.downcase
         when 'group'
           groupval = params[key]

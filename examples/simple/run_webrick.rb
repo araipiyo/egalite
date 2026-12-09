@@ -1,10 +1,9 @@
-$:.unshift File.dirname(__FILE__) 
-
-require 'example'
+require 'rackup'
+require_relative 'example'
 
 ShowException = true
 RouteDebug = false
 egalite = Egalite::Handler.new
 
-Rack::Handler::WEBrick.run(egalite, :Port => 5000)
+Rackup::Handler::WEBrick.run(egalite, Port: 5000)
 

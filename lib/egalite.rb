@@ -465,7 +465,7 @@ class Handler
     return nil if %w[get post head].include?(action&.downcase)
     
     action = method if action.blank?
-    action.downcase!
+    action = action.downcase
     action.gsub!(/[^0-9a-z_]/,'')
     
     return nil if action == ""
@@ -513,31 +513,22 @@ class Handler
       ]
     end
     html << "</body></html>"
-    [500, {'Content-Type' => 'text/html'}, [html.join("\n")]]
+    [500, {'content-type' => 'text/html'}, [html.join("\n")]]
   end
   
-  def set_cookies_to_response(response,req)
-    req.cookies.each { |k,v|
-      cookie_opts = @opts[:cookie_opts] || {}
-      unless v.is_a?(Hash)
-        req.cookies[k] = {
-          :value => v.to_s,
+  def set_cookies_to_response(headers, cookies)
+    cookie_opts = @opts[:cookie_opts] || {}
+    cookies.each do |name, value|
+      unless value.is_a?(Hash)
+        value = {
+          :value => value.to_s,
           :expires => Time.now + (cookie_opts[:expire_after] || 3600),
           :path => cookie_opts[:path] || '/',
           :secure => cookie_opts[:secure] || false
         }
       end
-    }
-    a = req.cookies.map { |k,v|
-      s = "#{Rack::Utils.escape(k)}=#{Rack::Utils.escape(v[:value])}"
-      s += "; domain=#{v[:domain]}" if v[:domain]
-      s += "; path=#{v[:path]}" if v[:path]
-      s += "; expires=#{v[:expires].clone.gmtime.strftime("%a, %d-%b-%Y %H:%M:%S GMT")}" if v[:expires]
-      s += "; secure" if v[:secure]
-      s
-    }
-    s = a.join("\n")
-    response[1]['Set-Cookie'] = s
+      Rack::Utils.set_cookie_header!(headers, Rack::Utils.escape(name), value)
+    end
   end
   
  public
@@ -572,7 +563,6 @@ class Handler
        else
         forbidden
       end
-      set_cookies_to_response(response,req)
       return response
     end
     
@@ -638,7 +628,6 @@ class Handler
 
       [200,{"Content-Type"=>"text/html"},[html]]
     end
-    set_cookies_to_response(result,req)
     return result
   end
   
@@ -673,7 +662,14 @@ class Handler
     res = run_controller(controller, action, req)
     
     if first_call
-      controller.after_filter(res.to_a)
+      res = res.to_a.dup
+      headers = Rack::Headers[res[1]]
+      if (cookies = headers['set-cookie']).is_a?(Array)
+        headers['set-cookie'] = cookies.dup
+      end
+      set_cookies_to_response(headers, req.cookies)
+      res[1] = headers
+      controller.after_filter(res)
       
       # access log
       t = Time.now - req.time
@@ -731,15 +727,17 @@ public
       end
       
       res = dispatch(req.path_info, params, req.request_method, ereq, true)
-      res = res.to_a
+      status, headers, body = res.to_a
+      headers = Rack::Headers[headers] unless headers.is_a?(Rack::Headers)
+      body = [body] if body.is_a?(String)
 
-      puts "after-cookie: #{res[1]['Set-Cookie'].inspect}" if @opts[:cookie_debug]
-      
-      if res[0] == 200
-        if res[1]['Content-Type'] !~ /charset/i and res[1]['Content-Type'] =~ /text\/html/i
-          res[1]["Content-Type"] = @opts[:charset] || 'text/html; charset=utf-8'
-        end
+      puts "after-cookie: #{headers['set-cookie'].inspect}" if @opts[:cookie_debug]
+
+      content_type = headers['content-type']
+      if status == 200 && content_type =~ /text\/html/i && content_type !~ /charset/i
+        headers['content-type'] = @opts[:charset] || 'text/html; charset=utf-8'
       end
+      res = [status, headers, body]
       
      rescue Exception => e
       raise e if $raise_exception
@@ -761,7 +759,7 @@ public
           values[:message] = e.message if e.is_a?(UserError) or e.is_a?(SystemError)
           values[:usererror] = true if e.is_a?(UserError)
           html = @template_engine.new.handleTemplate(@error_template.dup,values)
-          res = [500, {"Content-type"=>"text/html; charset=utf-8"}, [html]]
+          res = [500, {"content-type"=>"text/html; charset=utf-8"}, [html]]
         else
           res = display_internal_server_error(e)
         end

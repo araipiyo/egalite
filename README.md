@@ -6,6 +6,25 @@ Egaliteは、Ruby用のウェブアプリケーションフレームワークで
 * [メール送信ライブラリ](sendmail.md)
 * [管理画面作成ツール](htmlbuilder.md)
 
+## 開発環境
+
+Ruby 3.4 と Rack 3.2 以降の Rack 3 を使用します。開発用の Ruby のバージョンは `.ruby-version` に記載しています。
+
+```sh
+bundle install
+bundle exec ruby run_test.rb
+bundle exec rake build
+```
+
+サンプルをポート 5000 で起動するには、リポジトリのルートから次を実行します。
+
+```sh
+cd examples/simple
+bundle exec ruby run_webrick.rb
+```
+
+Rack 3 ではレスポンスヘッダー名を小文字で渡し、複数の Cookie は `set-cookie` の配列として返します。アプリケーションが WEBrick を起動する場合は `rackup` と `webrick` を依存関係に追加し、`Rackup::Handler::WEBrick` を使用してください。
+
 ## 概要
 
 いわゆるMVC構造のフレームワークです。O/RマッパーとしてはSequelを使うことを想定しています。モデルはSequelをそのまま使いますので、本ドキュメントでは言及しません。
@@ -41,7 +60,7 @@ Egaliteは、Ruby用のウェブアプリケーションフレームワークで
 
 Stringを返した場合は、通常のHTMLとして出力します。
 
-Arrayを返した場合は、Rackの標準的な出力形式として扱います。すなわち``[200, {"Content-Type" => "text/html"}, "hoge"]``のように、HTTPステータスコード、レスポンスヘッダ、出力文字列の格納された配列とみなします。
+Arrayを返した場合は、Rackの標準的な出力形式として扱います。たとえば `[200, {"content-type" => "text/html"}, ["hoge"]]` は、HTTPステータスコード、レスポンスヘッダー、レスポンスボディを指定します。
 
 Hashを返した場合は、テンプレートエンジンにHashが引き渡され、テンプレートにある対応するプレースホルダにHashの内容が埋め込まれます。Hashの代わりにSequelのモデルインスタンスを渡すこともできます。
 
