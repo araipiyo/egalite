@@ -789,8 +789,8 @@ class Handler
       controller.after_filter(res)
       
       # access log
-      t = Time.now - req.time
-      log = [req.time.iso8601, req.ipaddr, t, req.url, req.referrer]
+      elapsed_seconds = format('%.6f', Time.now - req.time)
+      log = [req.time.iso8601, req.ipaddr, elapsed_seconds, req.url, req.referrer]
       log += controller.log_values.to_a
       line = log.map {|s| s.to_s.delete("\t\r\n")}.join("\t")
       AccessLogger.write(line)
