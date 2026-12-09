@@ -361,6 +361,43 @@ class Environment
 end
 
 class Request
+  class CookieJar < Hash
+    def initialize(received)
+      super()
+      replace(received)
+      @received = received.transform_values(&:dup)
+      @written = {}
+    end
+
+    def initialize_copy(original)
+      super
+      @written = @written.dup
+    end
+
+    def []=(name, value)
+      super.tap { @written[name] = true }
+    end
+    alias store []=
+
+    def merge!(*others, &block)
+      hashes = others.map { |other| Hash.try_convert(other) || other }
+      super(*hashes, &block).tap do
+        hashes.each { |other| other.each_key { |name| @written[name] = true } }
+      end
+    end
+    alias update merge!
+
+    def replace(other)
+      super.tap { @written = keys.to_h { |name| [name, true] } }
+    end
+
+    def for_response
+      # An explicit assignment can refresh a cookie even if its value is unchanged.
+      select { |name, value| @written.key?(name) || !@received.key?(name) || @received[name] != value }
+    end
+  end
+  private_constant :CookieJar
+
   attr_accessor :session, :cookies, :authorization
   attr_accessor :language, :method
   attr_accessor :route, :controller, :action, :params, :path_info, :path_params
@@ -368,12 +405,17 @@ class Request
   attr_reader :rack_request, :time, :handler
 
   def initialize(values = {})
-    @cookies = []
     @rack_request = values[:rack_request]
+    @cookies = CookieJar.new(@rack_request ? @rack_request.cookies : {})
     @handler = values[:handler]
     @rack_env = values[:rack_env]
     @time = Time.now
   end
+
+  def cookies_for_response
+    @cookies.is_a?(CookieJar) ? @cookies.for_response : @cookies
+  end
+
   def accept_language
     @rack_env['HTTP_ACCEPT_LANGUAGE']
   end
@@ -674,7 +716,7 @@ class Handler
       if (cookies = headers['set-cookie']).is_a?(Array)
         headers['set-cookie'] = cookies.dup
       end
-      set_cookies_to_response(headers, req.cookies)
+      set_cookies_to_response(headers, req.cookies_for_response)
       res[1] = headers
       controller.after_filter(res)
       
@@ -727,14 +769,14 @@ private
         :rack_env => rack_env,
         :handler => self
       )
+      req.set_header(Rack::RACK_REQUEST_COOKIE_HASH, ereq.cookies)
 
       # parameter handling
       params = stringify_hash(req.params)
 
-      puts "before-cookie: #{req.cookies.inspect}" if @opts[:cookie_debug]
+      puts "before-cookie: #{ereq.cookies.inspect}" if @opts[:cookie_debug]
       
       ereq.params = params
-      ereq.cookies = req.cookies
 
       authorization_keys = ['HTTP_AUTHORIZATION', 'X-HTTP_AUTHORIZATION', 'X_HTTP_AUTHORIZATION']
       key = authorization_keys.detect { |key| rack_env.has_key?(key) }
