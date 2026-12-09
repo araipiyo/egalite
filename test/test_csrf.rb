@@ -10,6 +10,8 @@ require 'sequel'
 require 'setup'
 
 class CsrftemplateController < Egalite::CSRFController
+  protect_from_csrf
+
   def get
     @template_file = 'template.html'
     session.create(:user_id => 1)
@@ -44,6 +46,43 @@ class CsrftemplateController < Egalite::CSRFController
   end
 end
 
+class CsrfmanualController < Egalite::Controller
+  include Egalite::CSRFFilter
+
+  def post
+    'accepted'
+  end
+
+  def edit_post
+    return [403, {}, []] unless valid_csrf_request?
+    'saved'
+  end
+
+  def after_filter(response)
+    response[1]['cache-control'] = 'max-age=0, private' if req.action_method == 'help_get'
+    super(response)
+  end
+
+  def help_get
+    'help'
+  end
+
+  def info_get
+    [200, {'Cache-Control' => 'private, max-age=60'}, ['info']]
+  end
+end
+
+class CsrfautomaticController < CsrfmanualController
+  protect_from_csrf except: :callback_post
+
+  def callback_post
+    'callback'
+  end
+end
+
+class CsrfchildController < CsrfautomaticController
+end
+
 class T_CSRFTemplate < Test::Unit::TestCase
   include Rack::Test::Methods
 
@@ -75,6 +114,39 @@ class T_CSRFTemplate < Test::Unit::TestCase
     assert last_response.body =~ /inner:9_hiyoko/
     assert last_response.body =~ /inner:5_kirin/
   end
+  def test_verification_is_explicit_by_default
+    post '/csrfmanual'
+    assert_equal 'accepted', last_response.body
+    post '/csrfmanual/edit'
+    assert_equal 403, last_response.status
+    get '/csrftemplate'
+    token = last_response.body[/name='csrf' value='([^']+)'/, 1]
+    post '/csrfmanual/edit', csrf: token
+    assert_equal 'saved', last_response.body
+  end
+
+  def test_automatic_policy_and_exceptions_are_inherited
+    %w[csrfautomatic csrfchild].each do |controller|
+      post "/#{controller}"
+      assert_equal 403, last_response.status
+      post "/#{controller}/callback"
+      assert_equal 'callback', last_response.body
+    end
+    post '/csrfmanual'
+    assert_equal 'accepted', last_response.body
+  end
+
+  def test_page_can_override_cache_control
+    get '/csrfmanual/info'
+    assert_equal 'private, max-age=60', last_response.headers['cache-control']
+    head '/csrfmanual/info'
+    assert_equal 'private, max-age=60', last_response.headers['cache-control']
+    get '/csrfmanual/help'
+    assert_equal 'max-age=0, private', last_response.headers['cache-control']
+    get '/csrftemplate'
+    assert_equal 'private, no-store', last_response.headers['cache-control']
+  end
+
   def test_protected_form_submission
     post "/csrftemplate"
     assert_equal 403, last_response.status

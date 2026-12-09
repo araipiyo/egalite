@@ -328,6 +328,30 @@ class Controller
 end
 
 module CSRFFilter
+  module ClassMethods
+    def protect_from_csrf(except: [])
+      exempt_actions = Array(except).map(&:to_s).freeze
+      define_method(:csrf_check_required?) { |action| !exempt_actions.include?(action) }
+    end
+  end
+
+  def self.included(controller)
+    controller.extend(ClassMethods)
+  end
+
+  def csrf_check_required?(_action)
+    false
+  end
+
+  # Keep the token helper out of the public action namespace.
+  private def csrf_token
+    CSRFFilter.token_for(session)
+  end
+
+  private def valid_csrf_request?
+    CSRFFilter.valid_request?(req, req.action_method)
+  end
+
   def self.token_for(session)
     key = session&.sstr
     OpenSSL::HMAC.hexdigest('SHA256', key, 'egalite.csrf.v1') if key && !key.empty?
@@ -351,7 +375,7 @@ module CSRFFilter
 
   def after_filter_return_value(response)
     response = super
-    token = CSRFFilter.token_for(session)
+    token = csrf_token
     return response unless token
 
     if response.is_a?(Hash)
@@ -626,7 +650,9 @@ class Handler
     controller.params = req.params
     if controller.is_a?(CSRFFilter)
       req.rack_request.set_header('egalite.csrf_protected', true)
-      return forbidden unless CSRFFilter.valid_request?(req, action)
+      if controller.csrf_check_required?(action) && !CSRFFilter.valid_request?(req, action)
+        return forbidden
+      end
     end
     
     before_filter_result = controller.before_filter
@@ -833,7 +859,7 @@ private
       status, headers, body = res.to_a
       headers = Rack::Headers[headers] unless headers.is_a?(Rack::Headers)
       body = [body] if body.is_a?(String)
-      headers['cache-control'] = 'private, no-store' if rack_env['egalite.csrf_protected']
+      headers['cache-control'] ||= 'private, no-store' if rack_env['egalite.csrf_protected']
 
       puts "after-cookie: #{headers['set-cookie'].inspect}" if @opts[:cookie_debug]
 

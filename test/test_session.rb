@@ -92,6 +92,10 @@ class T_Session < Test::Unit::TestCase
     assert_match(/\A\d+_[a-f0-9]{32}\z/, credential)
     assert_equal true, original.cookie[:httponly]
     assert make_session.call.load_from_param(credential)
+    assert_false make_session.call.load_from_param(credential + '0')
+    wrong_mac = credential.dup
+    wrong_mac[-1] = credential[-1] == '0' ? '1' : '0'
+    assert_false make_session.call.load_from_param(wrong_mac)
 
     db[:sessions].update(:updated_at => Time.now - 120)
     assert_false make_session.call.load_from_param(credential)

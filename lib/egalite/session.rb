@@ -1,5 +1,6 @@
 
 require 'openssl'
+require 'rack/utils'
 
 module Egalite
 class Session
@@ -83,7 +84,7 @@ class SessionSequel < Session
     return false unless mac and mac.size > 0
 
     rec = @db[@table][:id => sid]
-    return false unless rec and rec[:mac] == mac
+    return false unless rec && rec[:mac] && Rack::Utils.secure_compare(rec[:mac], mac)
     
     # timeout check
     updated = rec[:updated_at]

@@ -31,6 +31,9 @@ require 'set'
 module Sendmail
  MAX_ATTACHMENT_BYTES = 25_000_000
 
+ class InvalidHeader < ArgumentError
+ end
+
  class AttachmentsTooLarge < RuntimeError
  end
  class QualifiedMailbox < String
@@ -188,7 +191,7 @@ module Sendmail
       existing = headers.keys.map(&:downcase).to_set
       params[:headers].each_pair do |name, value|
         name = name.to_s
-        raise ArgumentError, 'invalid mail header name' unless name.b.match?(/\A[!-9;-~]+\z/)
+        raise InvalidHeader, 'invalid mail header name' unless name.b.match?(/\A[!-9;-~]+\z/)
         next unless existing.add?(name.downcase)
         headers[name] = value
       end
@@ -203,7 +206,7 @@ module Sendmail
     bytes = text.b
     # RFC 5322 permits newlines only when they continue the same field with whitespace.
     bytes = bytes.gsub(/\r?\n(?=[ \t])/, '') if folded
-    raise ArgumentError, 'invalid mail header value' if bytes.match?(/[\x00-\x08\x0a-\x1f\x7f]/)
+    raise InvalidHeader, 'invalid mail header value' if bytes.match?(/[\x00-\x08\x0a-\x1f\x7f]/)
     text
   end
   def _extract_addrspec(value)

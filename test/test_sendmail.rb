@@ -87,11 +87,11 @@ class T_Sendmail < Test::Unit::TestCase
   end
   def test_header_validation
     options = {from: 'sender@example.com'}
-    assert_raise(ArgumentError) { Sendmail.message('', options.merge(date: "label\r")) }
-    assert_raise(ArgumentError) { Sendmail.message('', options.merge(content_type: "text/plain\x00")) }
-    assert_raise(ArgumentError) { Sendmail.mime_part('body', "text/plain\n") }
-    assert_raise(ArgumentError) { Sendmail.message('', options.merge(headers: {'Bad Name' => 'label'})) }
-    assert_raise(ArgumentError) { Sendmail.message('', options.merge(headers: {'X-Label' => "draft\n"})) }
+    assert_raise(Sendmail::InvalidHeader) { Sendmail.message('', options.merge(date: "label\r")) }
+    assert_raise(Sendmail::InvalidHeader) { Sendmail.message('', options.merge(content_type: "text/plain\x00")) }
+    assert_raise(Sendmail::InvalidHeader) { Sendmail.mime_part('body', "text/plain\n") }
+    assert_raise(Sendmail::InvalidHeader) { Sendmail.message('', options.merge(headers: {'Bad Name' => 'label'})) }
+    assert_raise(Sendmail::InvalidHeader) { Sendmail.message('', options.merge(headers: {'X-Label' => "draft\n"})) }
 
     folded = "first\r\n second"
     message = Sendmail.message('body', options.merge(headers: {'X-Label' => folded, 'from' => 'other@example.com'}))

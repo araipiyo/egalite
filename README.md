@@ -140,39 +140,72 @@ URL以外で引き渡されるパラメーター(クエリパラメータやPOST
 
 コントローラ内では、このキャストはraw(string)というメソッドで行えます。
 
-### 自動CSRF対策機能
+### CSRF トークンの発行と照合
 
-`Egalite::CSRFController` を継承するか、コントローラに `Egalite::CSRFFilter` を include すると、GET・HEAD・OPTIONS 以外のリクエストで、アクションやフィルターを実行する前にセッション固有のトークンを照合します。セッションが無効な場合やトークンが一致しない場合は 403 を返します。GET・HEAD・OPTIONS のアクションは読み取り専用にしてください。
+`Egalite::CSRFController` を継承するか `Egalite::CSRFFilter` を include すると、既存のセッションからフォーム用トークンを発行できます。**既定ではアプリ側で照合するアクションを選びます。** 継承や include だけで POST が拒否されることはありません。
+
+#### アクション内で明示的に照合する
+
+更新処理の前に `valid_csrf_request?` を呼び、失敗したらその場で応答を返します。共通の `before_filter` で使う場合は、失敗時に `false` を返すと Egalite が 403 を返します。
 
 ```ruby
-egalite = Egalite::Handler.new(
-  db: db,
-  session_handler: Egalite::SessionSequel,
-  template_engine: Egalite::CSRFTemplate
-)
-
-class PagesController < Egalite::CSRFController
+class SettingsController < Egalite::CSRFController
+  def edit_post
+    return [403, {}, []] unless valid_csrf_request?
+    # ここで設定を保存する
+    redirect action: :show
+  end
 end
 ```
 
-フォーム表示時には有効なセッションが必要です。ログイン前のフォームでは、表示する GET アクションで必要に応じて匿名セッションを作成してください。`CSRFTemplate` は送信先が相対 URL（`/settings` など）または未指定の POST フォームに `csrf` hidden フィールドを付けます。JavaScript や JSON API から送信する場合は、表示時のトークンを `X-CSRF-Token` ヘッダーで渡してください。クエリ文字列のトークンは照合対象外です。 別オリジンを示す Origin ヘッダーや Sec-Fetch-Site: cross-site が付いている更新リクエストは 403 になります。
+照合時には、POST・PUT・PATCH・DELETE などの更新リクエストに有効なセッションとトークンが必要です。トークンはフォーム本文の `csrf` または `X-CSRF-Token` ヘッダーで渡します。クエリ文字列は照合対象外です。別オリジンの `Origin` や `Sec-Fetch-Site: cross-site` が付いた更新リクエストも照合に失敗します。GET・HEAD・OPTIONS のアクションは読み取り専用にしてください。
 
-外部送信のフォームには `:nocsrf` を指定できます。レイアウトの `base`、別の送信ボタンの `formaction`、JavaScript などで送信先を変更する場合も、外部に送るフォームでは明示的に `:nocsrf` を指定してください。同一オリジンの絶対 URL を指定しているフォームは相対 URL に変更すると、自動挿入を利用できます。
+#### コントローラー単位で自動照合する
 
-**既存アプリの移行**　旧バージョンで表示したフォームは再読み込みが必要です。セッション Cookie の値を `csrf` として送っていたコードは、フォームに埋め込まれたトークンを使ってください。自動挿入を利用するフォームでは手書きの空の `csrf` フィールドを削除してください。保護対象のレスポンスには `Cache-Control: private, no-store` が付きます。保護対象のコントローラ、および `CSRFTemplate` を用いるハンドラでは `ControllerCache` が無効になります。更新時に共有キャッシュに残っている旧フォームを削除し、セッション情報を外部送信していた場合は該当セッションを失効させてください。
+```ruby
+class PaymentsController < Egalite::CSRFController
+  protect_from_csrf except: :callback_post
+end
+```
+
+`protect_from_csrf` を宣言すると、該当するリクエストを `before_filter` とアクションの前に照合し、失敗時には 403 を返します。全アクションを対象にする場合は引数を省略します。方針はサブクラスにも継承されます。サブクラスで宣言し直すと、そのクラスの除外リストに置き換わります。
+
+`except:` には実際に呼ばれる Ruby メソッド名を指定します。たとえば外部決済サービスからブラウザが `POST /payments/callback` に戻り、`callback_post` が実行される場合は上の例の指定になります。複数なら配列を渡せます。除外した戻り先では、決済サービスの署名や取引と結び付けた state など、そのサービスの方式で通知を検証してください。
+
+#### 既存フォームとログイン処理の移行
+
+- **旧トークンを比較している場合**　フォームの値は `session.sstr` から導出した HMAC に変わりました。`params[:csrf] == session.sstr` は一致しなくなるため、`valid_csrf_request?` に置き換えてください。`protect_from_csrf` を宣言したアクションでは二重の照合は不要です。独自画面ではコントローラー内の `csrf_token`、コントローラー外では `Egalite::CSRFFilter.token_for(session)` でフォーム用の値を取得できます。
+- **ログイン POST で初めてセッションを作る場合**　照合を有効にすると、最初の POST には比較元のセッションがなく失敗します。ログインフォームを表示する GET で `session.create unless session.sstr` を実行し、表示したフォームからトークンを送ってください。
+- **フォームへの自動挿入**　ハンドラーに `session_handler: Egalite::SessionSequel` と `template_engine: Egalite::CSRFTemplate` を設定すると、送信先が相対 URL または未指定の POST フォームに hidden フィールドが付きます。同一オリジンの絶対 URL は相対 URL に直してください。手書きの空の `csrf` フィールドは削除します。外部へのフォームや、レイアウトの `base`、ボタンの `formaction`、JavaScript などで外部へ送信先を切り替えるフォームには `:nocsrf` を指定してください。
+- **更新時**　共有キャッシュの旧フォームを削除し、開いているフォームを再読み込みしてください。旧フォームから外部にセッション情報を送っていた場合は、該当セッションを失効させてください。
+
+#### ページごとの Cache-Control
+
+CSRF 対応コントローラーが処理した応答には、既定で `Cache-Control: private, no-store` が付きます。ページごとに変更するには、アクションの Rack 応答に `Cache-Control` を指定します。通常のテンプレートを返すアクションでは、次のように `after_filter` でヘッダーを設定できます。
+
+```ruby
+def after_filter(response)
+  response[1]['cache-control'] = 'private, max-age=60' if req.action_method == 'help_get'
+  super(response)
+end
+```
+
+トークンや利用者ごとの内容を含むページは共有キャッシュに公開しないでください。これには別のコントローラーからフォームを取り込むページも含まれます。このヘッダーの指定はブラウザ・プロキシ向けです。サーバー側の `ControllerCache` は引き続き、CSRF 対応コントローラーと `CSRFTemplate` を使うハンドラーでは無効です。
+
+#### セッション Cookie とデータベース
 
 `SessionSequel` が新たに作成するセッションは、データベースの `mac` 列に32文字を保存します。独自スキーマで列幅を制限している場合は事前に広げてください。既存のセッションは有効期限まで利用できます。`:individual_expire` を有効にすると、読み込み時にも保存された `expire_sec` が適用されます。セッション Cookie は既定で HttpOnly になります。JavaScript から Cookie を読んでいたアプリは、必要な状態をサーバーから明示的に渡すよう変更してください。互換性が必要な間は `session_opts: { httponly: false }` を指定できます。
 
 ### 通信・ルーティングの互換性
 
 - `Egalite::HTTP` の HTTPS 接続は証明書チェーンとホスト名を検証します。社内 CA を使う場合は、その CA を実行環境の信頼ストアに登録してください。
-- `edit_post` のような HTTP メソッド名を末尾に持つアクションには、対応する HTTP メソッドでアクセスしてください。たとえば編集フォームの送信先は `POST /users/edit` です。
+- `edit_post` のような HTTP メソッド名を末尾に持つアクションには、対応する HTTP メソッドでアクセスしてください。対象の接尾辞は `_get`、`_head`、`_post`、`_put`、`_patch`、`_delete`、`_options` です。たとえば `edit_post` は `POST /users/edit` で呼べます。GET で `/users/edit_post` を開いてもこのアクションは実行されず、ほかに一致するルートがなければ 404 です。HEAD から GET へのフォールバックは引き続き利用できます。
 - `static_root` の外へ出るシンボリックリンクへのアクセスは 403 になります。公開するファイルは配信ディレクトリ内に配置してください。
 - エラーコンソールでログを確認済みにする操作は、同一オリジンの POST に変更しました。自動化している場合は、管理画面のオリジンを `Origin` ヘッダーに指定してください。
 
 ## エラー処理
 
-例外が発生した場合、:error_templateに設定されたHTMLテンプレートを表示します。
+Egalite のエラー処理と `ErrorLogger.catch_exception` が捕捉する範囲は `StandardError` と `SecurityError` です。捕捉した例外は、設定に従ってログに記録し、`:error_template` の HTML を表示します。`LoadError` や `NotImplementedError` は Rack ミドルウェアまたはアプリサーバーに伝播します。これらを独自のログやエラーページで扱っていた場合は、必要な例外を呼び出し元で個別に処理してください。
 
 このテンプレートには:exception_log_tableが指定されている場合は、記録されたエラーログ番号がlogidとして埋め込まれます。これによりシステムエラー時のユーザからの問い合わせに迅速に対応することができるようになります。
 
