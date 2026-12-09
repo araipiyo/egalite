@@ -44,7 +44,7 @@ class HTMLTemplate
   def attr_colon(attrs)
     colons = {}
     attrs.each { |k,v| colons[k[1..-1]] = v if k =~ /^\:/ }
-    str = attrs.select { |k,v| k !~ /^\:/ }.map { |k,v| "#{k}='#{v}'" }.join(' ')
+    str = attrs.select { |k,v| k !~ /^\:/ }.map { |k,v| "#{k}='#{v.to_s.gsub("'", "&#39;")}'" }.join(' ')
     [colons, str]
   end
   
@@ -83,12 +83,9 @@ class HTMLTemplate
       name = attrs['name']
       next s unless name
       case attrs['type']
-        when 'text'
+        when 'text', 'hidden'
          next s if attrs['value']
-         s.sub!(/\/?>$/," value='"+escapeHTML(params[name])+"'/>") if params[name]
-        when 'hidden'
-         next s if attrs['value']
-         s.sub!(/\/?>$/," value='"+escapeHTML(params[name])+"'/>") if params[name]
+         s.sub!(/\/?>$/) { " value='#{escapeHTML(params[name])}'/>" } if params[name]
         when 'radio'
           s.sub!(/\/?>$/," checked/>") if (params[name].to_s == attrs['value'])
         when 'checkbox'
@@ -115,7 +112,7 @@ class HTMLTemplate
       colons = c2
       colons = StringifyHash.create(colons)
       link = @controller.url_for(colons)
-      "<a href='#{link}' #{noncolons}>"
+      "<a href='#{escapeHTML(link)}' #{noncolons}>"
     }
   end
   def form_tag(html,params)
@@ -128,7 +125,7 @@ class HTMLTemplate
       next s if colons.empty?
       colons = StringifyHash.create(colons)
       link = @controller.url_for(colons)
-      "<form action='#{link}' #{noncolons}>"
+      "<form action='#{escapeHTML(link)}' #{noncolons}>"
     }
   end
   def select_tag(html,params)
@@ -174,7 +171,7 @@ class HTMLTemplate
       html.gsub!(RE_PARENT,"")
       if parent
         txt = yield(parent)
-        txt.gsub!(RE_YIELD, html)
+        txt.gsub!(RE_YIELD) { html }
         html = txt
       end
     end
@@ -264,30 +261,53 @@ class HTMLTemplate
 end
 
 class CSRFTemplate < HTMLTemplate
-  RE_FORM = /<form\s+([^>]+?)>(?!\s*<input type='hidden' name='csrf')/im
+  RE_FORM = /<form\s+([^>]+?)>(?!\s*<input type='hidden' name='csrf' value=')/im
+  FORM_ATTRIBUTE = /\G\s*([^\s"'<>\/=]+)(?:\s*=\s*(?:'([^']*)'|"([^"]*)"|([^\s"'`=<>]+)))?\s*/
 
-  def form_tag(html,params)
-    html.gsub!(RE_FORM) { |s|
-      formtag = s
-      attrs = parse_tag_attributes($1)
-      csrf = nil
-      if attrs[":nocsrf"]
-        attrs.delete(":nocsrf")
-      elsif attrs["method"] =~ /\APOST\Z/i
-        csrf = params["csrf"]
-        csrf = "<input type='hidden' name='csrf' value='#{escapeHTML(csrf)}'/>"
+  def input_tag(html, params)
+    # The generic input filler cannot determine a field's form destination.
+    super(html, ->(name) { params[name] unless name == 'csrf' })
+  end
+
+  def form_tag(html, params)
+    token = params['csrf']
+    allow_token = token && !html.match?(/<base\b|[\s\/]formaction\s*=/i)
+    html.gsub!(RE_FORM) do |tag|
+      source = Regexp.last_match[1]
+      attrs = {}
+      offset = 0
+      while (attribute = FORM_ATTRIBUTE.match(source, offset))
+        name, single, double, unquoted = attribute.captures
+        attrs[name.downcase] ||= single || double || unquoted || true
+        offset = attribute.end(0)
       end
-      
-      if (not attrs['action']) and @controller
-        (colons, noncolons) = attr_colon(attrs)
+      next tag unless offset == source.length
+
+      skip = attrs.delete(':nocsrf')
+      action = attrs['action']
+      if !action && @controller
+        colons, noncolons = attr_colon(attrs)
         unless colons.empty?
-          colons = StringifyHash.create(colons)
-          link = @controller.url_for(colons)
-          formtag = "<form action='#{link}' #{noncolons}>"
+          action = @controller.url_for(StringifyHash.create(colons))
+          tag = "<form action='#{escapeHTML(action)}' #{noncolons}>"
         end
       end
-      "#{formtag}#{csrf}"
-    }
+      next tag unless allow_token && !skip && attrs['method'].to_s.casecmp?('post')
+      next tag unless local_form_action?(action)
+      "#{tag}<input type='hidden' name='csrf' value='#{escapeHTML(token)}'/>"
+    end
+  end
+
+  private
+
+  def local_form_action?(action)
+    return true if action.nil?
+    return false unless action.is_a?(String)
+    # Only relative references are eligible. Character references in the path
+    # can change how a browser resolves the destination.
+    path = action.partition(/[?#]/).first
+    !action.match?(/[\\\x00-\x20\x7f]/) && !path.include?('&') &&
+      !path.start_with?('//') && !path.match?(/\A[a-z][a-z0-9+.\-]*:/i)
   end
 end
 

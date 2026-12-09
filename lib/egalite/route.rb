@@ -83,7 +83,8 @@ class Route
           prefix << val unless controller
         when :param_fix
           return nil if pathary[0] != fragment[2]
-          params[fragment[1]] = pathary.shift
+          val = pathary.shift
+          params[fragment[1]] = val
           prefix << val unless controller
         when :controller_fix
           return nil if pathary[0] != fragment[1]
@@ -171,10 +172,7 @@ class Route
           pathary << params[fragment[1]]
           params.delete(fragment[1])
         when :param_fix
-          value = params[fragment[1]]
-          value = fragment[2] unless value
-          pathary << params[fragment[1]]
-          params.delete(fragment[1])
+          pathary << (params.delete(fragment[1]) || fragment[2])
         when :controller_fix
           next
         when :params

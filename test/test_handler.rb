@@ -3,6 +3,7 @@ $LOAD_PATH << File.join(File.dirname(__FILE__), '..')
 
 require 'rubygems'
 require 'test/unit'
+require 'test/unit/rr'
 require 'egalite'
 
 require 'rack'
@@ -147,6 +148,9 @@ class T_Handler < Test::Unit::TestCase
     assert_equal "/foo%0D%0Abar", last_response.headers['location']
   end
   def test_accesslog
+    started_at = Time.now.getlocal
+    stub.instance_of(Egalite::Request).time { started_at }
+    stub(Time).now { started_at + Rational(95, 1_000_000) }
     io = StringIO.new
     Egalite::AccessLogger.io = io
     get("http://localhost/test/accesslog",nil, {'HTTP_REFERER' => 'http://yahoo.com'})
@@ -157,12 +161,14 @@ class T_Handler < Test::Unit::TestCase
     a = s.chomp.split(/\t/)
     assert_match /\A[0-9-]+T[0-9:]+\+[0-9:]+\z/, a[0]
     assert_equal "127.0.0.1", a[1]
-    assert_match /\A[0-9]+\.[0-9]+\z/, a[2]
+    assert_equal "0.000095", a[2]
     assert_equal "http://localhost/test/accesslog", a[3]
     assert_equal "http://yahoo.com", a[4]
     assert_equal "1", a[5]
     assert_equal "2", a[6]
     assert_equal "3", a[7]
+  ensure
+    Egalite::AccessLogger.io = nil
   end
 end
 

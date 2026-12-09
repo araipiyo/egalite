@@ -133,6 +133,25 @@ class T_Cache < Test::Unit::TestCase
     b = last_response.body
     assert_not_equal a,b
   end
+  def test_unlocalized_request_has_its_own_entry
+    app_instance = app
+    request = Rack::MockRequest.new(app_instance)
+    table = Egalite::ControllerCache.table
+    table.insert(inner_path: '/test/cache', language: 'fr', content: 'localized', updated_at: Time.now)
+    response = request.get('/test/cache')
+    assert_equal 200, response.status
+    assert_not_equal 'localized', response.body
+    assert_equal 'localized', table.where(language: 'fr').get(:content)
+    assert_equal response.body, table.where(language: nil).get(:content)
+  end
+
+  def test_csrf_template_skips_shared_cache
+    app
+    request = Rack::MockRequest.new(Egalite::Handler.new(template_engine: Egalite::CSRFTemplate))
+    assert_equal 200, request.get('/test/cache').status
+    assert_equal 0, Egalite::ControllerCache.table.count
+  end
+
   def test_cache_with_query
     # test cache is not working
     get "/test/cachewithquery/nocache"

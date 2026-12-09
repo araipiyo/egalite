@@ -81,6 +81,13 @@ CREATE TABLE logs (
     assert_match %r|1234</a></td><td>2</td>|, last_response.body
 
     get "/egalite/error/delete/1234"
+    assert_equal 405, last_response.status
+    post "/egalite/error/delete/1234"
+    assert_equal 403, last_response.status
+    get "/egalite/error/latest"
+    assert_match %r|1234</a></td><td>2</td>|, last_response.body
+
+    post "/egalite/error/delete/1234", {}, {'HTTP_ORIGIN' => 'http://example.org'}
     assert last_response.redirect?
     assert_equal "/egalite/error", last_response.headers['location']
     

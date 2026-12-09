@@ -47,24 +47,27 @@ module Egalite
     def self.included(base)
       base.extend(ClassMethods)
     end
-    def __controller_cache__dataset(options)
+    private def __controller_cache__dataset(options)
       table = Egalite::ControllerCache.table
       dataset = table.filter(:inner_path => req.inner_path)
       if options[:with_query]
         dataset = dataset.filter(:query_string => __query_string(options))
       end
-      if req.language
-        dataset = dataset.filter(:language => req.language)
-      end
-      dataset
+      dataset.filter(:language => req.language)
     end
-    def __query_string(options)
+    private def __query_string(options)
       return nil unless options[:with_query] and not req.rack_request.query_string.empty?
       req.rack_request.query_string
     end
+    private def cache_options_for_request
+      return unless Egalite::ControllerCache.table
+      return if req.rack_request.get_header('egalite.csrf_protected')
+      return if is_a?(Egalite::CSRFFilter) || req.handler.template_engine <= Egalite::CSRFTemplate
+      self.class.controller_cache_actions&.[](req.action_method)
+    end
     def before_filter
-      cache = self.class.controller_cache_actions[req.action_method]
-      if cache and Egalite::ControllerCache.table
+      cache = cache_options_for_request
+      if cache
         result = super
         if result != true
           return result
@@ -80,8 +83,8 @@ module Egalite
     end
     def after_filter_html(html)
       html = super(html)
-      cache = self.class.controller_cache_actions[req.action_method]
-      if cache and Egalite::ControllerCache.table
+      cache = cache_options_for_request
+      if cache
         dataset = __controller_cache__dataset(cache)
         data = {
           :inner_path => req.inner_path,

@@ -1,6 +1,7 @@
 $LOAD_PATH << File.join(File.dirname(__FILE__), '..')
 
 require 'test/unit'
+require 'tempfile'
 require 'test/unit/rr'
 require 'lib/egalite/sendmail'
 require 'dkim'
@@ -83,6 +84,19 @@ class T_Sendmail < Test::Unit::TestCase
     assert_equal '7bit', h['Content-Transfer-Encoding']
     assert_equal 'text/plain; charset=UTF-8', h['Content-Type']
     assert_equal 'test', h['Subject']
+  end
+  def test_header_validation
+    options = {from: 'sender@example.com'}
+    assert_raise(Sendmail::InvalidHeader) { Sendmail.message('', options.merge(date: "label\r")) }
+    assert_raise(Sendmail::InvalidHeader) { Sendmail.message('', options.merge(content_type: "text/plain\x00")) }
+    assert_raise(Sendmail::InvalidHeader) { Sendmail.mime_part('body', "text/plain\n") }
+    assert_raise(Sendmail::InvalidHeader) { Sendmail.message('', options.merge(headers: {'Bad Name' => 'label'})) }
+    assert_raise(Sendmail::InvalidHeader) { Sendmail.message('', options.merge(headers: {'X-Label' => "draft\n"})) }
+
+    folded = "first\r\n second"
+    message = Sendmail.message('body', options.merge(headers: {'X-Label' => folded, 'from' => 'other@example.com'}))
+    assert_include message, "X-Label: #{folded}\n"
+    assert_not_include message, 'other@example.com'
   end
   def test_message_multibyte
     s = Sendmail.message('あいうえお',:from=>'hoge@example.com')
@@ -216,6 +230,18 @@ EOS
     assert_match "cGl5bw==", Sendmail.lastmail[0]
     assert_match "--#{boundary}--", Sendmail.lastmail[0]
   end
+  def test_attachment_limit_applies_to_the_combined_byte_size
+    Tempfile.create('egalite-first') do |first|
+      Tempfile.create('egalite-second') do |second|
+        first.write("あ")
+        first.flush
+        second.truncate(Sendmail::MAX_ATTACHMENT_BYTES - "あ".bytesize)
+        files = [first, second].map { |file| {tempfile: file, filename: 'text.txt', type: 'text/plain'} }
+        assert_raise(Sendmail::AttachmentsTooLarge) { Sendmail.send_with_uploaded_files('body', files, {}) }
+      end
+    end
+  end
+
   def test_override_server
     Sendmail.override_server = "example.com"
     Sendmail.send("Hello",:from => "arai@example.com", :to => "to@example.com")

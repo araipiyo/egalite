@@ -34,7 +34,7 @@ module Egalite
           str = @lang.translate_string(req.controller_class, req.action_method, str, values)
         else
           str = str.dup
-          values.each_with_index { |s2,i| str.gsub!(/\{#{i}\}/, s2) }
+          values.each_with_index { |s2,i| str.gsub!("{#{i}}") { s2.to_s } }
         end
         str
       end
@@ -166,31 +166,30 @@ module Egalite
       end
       def translate_html(path, html)
         return html unless @data
-        list = @data[:html][path]
-        return html unless list
+        list = @data.dig(:html, path) || {}
         s = html.dup
-        list.sort { |a,b| b[0].length <=> a[0].length }.each { |k,v| s.gsub!(k, v)}
+        list.sort { |a,b| b[0].length <=> a[0].length }.each { |k,v| s.gsub!(k) { v }}
         if @data[:img] and @data[:img][path]
-          @data[:img][path].each { |k,v| s.gsub!(k, v) }
+          @data[:img][path].each { |k,v| s.gsub!(k) { v } }
         end
         s
       end
       def translate_msg(controller, action, msg)
         return msg unless @data
-        list = @data[:msg][method_path(controller,action)]
+        list = @data.dig(:msg, method_path(controller,action))
         return msg unless list
         t_hash(list, msg)
       end
       def translate_string(controller, action, string, placeholders = [])
         if @data
-          list = @data[:msg][method_path(controller,action)]
+          list = @data.dig(:msg, method_path(controller,action))
           if list
             string = t_string(list, string)
           end
         end
         string = string.dup
         placeholders = placeholders.split(/\n/) unless placeholders.is_a?(Array)
-        placeholders.each_with_index { |s2,i| string.gsub!(/\{#{i}\}/, s2) }
+        placeholders.each_with_index { |s2,i| string.gsub!("{#{i}}") { s2.to_s } }
         string
       end
     end

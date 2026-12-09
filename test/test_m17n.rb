@@ -131,3 +131,13 @@ class T_Translation < Test::Unit::TestCase
   end
 end
 
+
+class T_TranslationSections < Test::Unit::TestCase
+  def test_language_with_only_image_translations
+    translation = Egalite::M17N::Translation.new('fr')
+    translation.data = {img: {'index' => {'logo.png' => 'logo_fr.png'}}}
+    assert_equal 'logo_fr.png', translation.translate_html('index', 'logo.png')
+    assert_equal({a: 'ok'}, translation.translate_msg(self, 'show', {a: 'ok'}))
+    assert_equal 'book\\1', translation.translate_string(self, 'show', '{0}', ['book\\1'])
+  end
+end
