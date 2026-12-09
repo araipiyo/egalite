@@ -409,6 +409,7 @@ class Handler
     db = opts[:db]
     @db = db
     @opts = opts
+    @head_handler = Rack::Head.new(Rack::ContentLength.new(method(:handle_request)))
     @env = Environment.new(db, opts)
     opts[:static_root] ||= "static/"
 
@@ -636,15 +637,21 @@ class Handler
     (controller_name, action_name, path_params, prmhash) = nil
     (controller, action) = nil
     
-    route = @routes.find { |route|
-      puts "Routing: matching: #{route.inspect}" if RouteDebug
-      route_result = route.match(path)
-      (controller_name, action_name, path_params, prmhash) = route_result
-      next if route_result == nil
-      puts "Routing: pre-matched: #{route_result.inspect}" if RouteDebug
-      (controller, action) = get_controller(controller_name, action_name, method)
-      true if controller
-    }
+    routing_methods = first_call && method == 'HEAD' ? [method, 'GET'] : [method]
+    route = nil
+    routing_methods.each do |routing_method|
+      route = @routes.find do |candidate|
+        puts "Routing: matching: #{candidate.inspect}" if RouteDebug
+        route_result = candidate.match(path)
+        next unless route_result
+
+        (controller_name, action_name, path_params, prmhash) = route_result
+        puts "Routing: pre-matched: #{route_result.inspect}" if RouteDebug
+        (controller, action) = get_controller(controller_name, action_name, routing_method)
+        controller
+      end
+      break if route
+    end
     return display_notfound unless controller
 
     puts "Routing: matched: #{controller.class} #{action}" if RouteDebug
@@ -696,6 +703,18 @@ private
 public
 
   def call(rack_env)
+    if rack_env[Rack::REQUEST_METHOD] == Rack::HEAD
+      response = @head_handler.call(rack_env)
+      # Leave the length unknown for streams instead of letting outer middleware infer zero.
+      response[2] = [].each unless response[1].key?('content-length')
+      response
+    else
+      handle_request(rack_env)
+    end
+  end
+
+private
+  def handle_request(rack_env)
     # set up logging
     
     res = nil
