@@ -42,14 +42,18 @@ module HTMLTagBuilder
     def a(url, s)
       tag('a', s, :href=>url)
     end
+    def safe_join(parts, separator = '')
+      escaped = parts.flatten.map { |part| escape_html(part) }
+      NonEscapeString.new(escaped.join(escape_html(separator)))
+    end
     def li(array)
-      array.map{ |s| "<li>#{escape_html(s)}</li>" }.join("\n")
+      safe_join(array.map { |item| tag(:li, item) }, "\n")
     end
     def ol(array)
-      "<ol>#{li(array)}</ol>"
+      tag(:ol, li(array))
     end
     def ul(array)
-      "<ul>#{li(array)}</ul>"
+      tag(:ul, li(array))
     end
   end
 end

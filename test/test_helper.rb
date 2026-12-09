@@ -29,6 +29,36 @@ module XPathTestingHelper
 
 end
 
+class T_HTMLTagBuilder < Test::Unit::TestCase
+  def setup
+    @controller = Egalite::Controller.new
+    @tags = @controller.tags
+  end
+
+  def render(fragment)
+    Egalite::HTMLTemplate.new.handleTemplate(+'&=content;', {content: fragment})
+  end
+
+  def test_lists_render_as_html_with_escaped_items
+    items = ['A & B', @tags.b('C < D')]
+    rows = "<li>A &amp; B</li>\n<li><b>C &lt; D</b></li>"
+    assert_equal rows, render(@tags.li(items))
+    assert_equal "<ul>#{rows}</ul>", render(@tags.ul(items))
+    assert_equal "<ol>#{rows}</ol>", render(@tags.ol(items))
+    assert_equal '<ul></ul>', render(@tags.ul([]))
+  end
+
+  def test_safe_join_escapes_text_and_separator_at_the_template_boundary
+    parts = [@tags.b('A & B'), ['<C>', @controller.escape_html('D & E')]]
+    result = @controller.safe_join(parts, ' & ')
+    assert_kind_of Egalite::NonEscapeString, result
+    assert_equal '<b>A &amp; B</b> &amp; &lt;C&gt; &amp; D &amp; E', render(result)
+    assert_equal 'one<br/>two', render(@tags.safe_join(%w[one two], @tags.br))
+    assert_equal 'onetwo', render(@tags.safe_join(%w[one two]))
+    assert_equal '', render(@tags.safe_join([]))
+  end
+end
+
 class T_TableHelper < Test::Unit::TestCase
   include Egalite
   include XPathTestingHelper
