@@ -237,6 +237,9 @@ class Controller
   def escape_html(s)
     tags.escape_html(s)
   end
+  def safe_join(parts, separator = '')
+    tags.safe_join(parts, separator)
+  end
   def tags
     HTMLTagBuilder
   end
