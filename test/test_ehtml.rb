@@ -40,6 +40,33 @@ class T_EHTML < Test::Unit::TestCase
     assert_equal '<p>{{ name }}</p>', render('<p>{{ name }}</p>', name: '{{ name }}')
   end
 
+  def test_both_spellings_in_body_and_attributes
+    values = {name: 'A & B', user: {'name' => 'nested'}, 'user.name' => 'flat'}
+    source = '<p title="&=name;">&=name; / {{ name }} / &=.user.name; / {{ user.name }} / &=user.name;</p>'
+    assert_equal '<p title="A &amp; B">A &amp; B / A &amp; B / nested / nested / flat</p>', render(source, values)
+    assert_equal '<p>1</p>', render('<p>&=section/1;</p>', 'section/1' => 1)
+    assert_equal '<p title=""></p>', render('<p title="&=missing;">&=missing;</p>')
+    assert_raise(Egalite::EHTMLTemplate::Error) { render('<p>{{ missing }}</p>') }
+    assert_equal '<p>&amp;=name;</p>', render('<p>&amp;=name;</p>', values)
+    assert_equal '<p>&amp;=name; {{ name }}</p>', render('<p>&=label;</p>', label: '&=name; {{ name }}')
+  end
+
+  def test_legacy_spelling_obeys_ehtml_context_rules
+    source = '<group name="rows"><a href="&=path;">&=label;</a></group>'
+    markup = Egalite::HTMLTagBuilder.b('A & B')
+    assert_equal '<a href="/list?a=1&amp;b=2"><b>A &amp; B</b></a>',
+                 render(source, rows: [{path: '/list?a=1&b=2', label: markup}])
+    assert_raise(Egalite::EHTMLTemplate::Error) { render('<p title="&=label;" />', label: markup) }
+    assert_raise(Egalite::EHTMLTemplate::Error) { render('<a href="&=path;" />', path: '//other.example/') }
+    assert_raise(Egalite::EHTMLTemplate::Error) { render('<input name="&=name;" />', name: 'item') }
+  end
+
+  def test_default_html_engine_keeps_its_original_syntax
+    source = +'<p>&=name; / &=.user.name; / {{ name }}</p>'
+    assert_equal '<p>A &amp; B / nested / {{ name }}</p>',
+                 Egalite::HTMLTemplate.new.handleTemplate(source, {name: 'A & B', user: {name: 'nested'}})
+  end
+
   def test_nested_scopes_and_conditions
     source = '<ul><group name="rows"><if name="shown"><li>{{ page.title }}: {{ name }}</li></if>' \
              '<unless name="shown"><li>hidden</li></unless></group></ul>'

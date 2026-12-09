@@ -27,7 +27,10 @@ module Egalite
     def render(source, values)
       raise Error, "#{@filename}: XML declarations and DTDs are unsupported" if source.match?(/<\?|<!DOCTYPE/i)
 
-      root = REXML::Document.new(source).root
+      # A bare &=key; is not XML. Carry its spelling through the XML parser
+      # so both notations are evaluated only after the output context is known.
+      xml = source.gsub(HTMLTemplate::RE_PLACE) { "{{=#{Rack::Utils.escape_html(Regexp.last_match(1))}}}" }
+      root = REXML::Document.new(xml).root
       raise Error, "#{@filename}: expected a root element" unless root
       fail_at(root, 'pass a Hash of view values') unless values.is_a?(Hash)
       html = render_element(root, [values])
@@ -43,14 +46,21 @@ module Egalite
       raise Error, "#{@filename} (#{node.xpath}): #{message}"
     end
 
-    def lookup(path, scopes, node)
-      fail_at(node, "invalid binding #{path.inspect}; use a dotted hash key") unless PATH.match?(path)
-      keys = path.split('.')
+    def lookup(path, scopes, node, legacy: false)
+      if legacy
+        keys = path.start_with?('.') ? path.split('.').reject(&:empty?) : [path]
+        return scopes.first if keys.empty?
+      else
+        fail_at(node, "invalid binding #{path.inspect}; use a dotted hash key") unless PATH.match?(path)
+        keys = path.split('.')
+      end
       value = scopes.find { |scope| scope.key?(keys.first) || scope.key?(keys.first.to_sym) }
       keys.each do |key|
-        fail_at(node, "missing view value: #{path}") unless value.is_a?(Hash)
-        key = key.to_sym unless value.key?(key)
-        value = value.fetch(key) { fail_at(node, "missing view value: #{path}") }
+        unless value.is_a?(Hash) && (value.key?(key) || value.key?(key.to_sym))
+          return nil if legacy
+          fail_at(node, "missing view value: #{path}")
+        end
+        value = value.key?(key) ? value[key] : value[key.to_sym]
       end
       value
     end
@@ -58,7 +68,12 @@ module Egalite
     def interpolate(text, scopes, node, body: false)
       text.split(BINDING).map do |part|
         if part.start_with?('{{') && part.end_with?('}}')
-          value = lookup(part[2...-2].strip, scopes, node)
+          expression = part[2...-2].strip
+          value = if expression.start_with?('=')
+            lookup(expression.delete_prefix('='), scopes, node, legacy: true)
+          else
+            lookup(expression, scopes, node)
+          end
           if value.is_a?(NonEscapeString)
             fail_at(node, 'HTML fragments are only valid in body text') unless body
             next value

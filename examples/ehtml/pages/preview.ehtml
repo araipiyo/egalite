@@ -2,7 +2,7 @@
 <head><title>表示名のプレビュー</title></head>
 <body>
 <main>
-  <h1>こんにちは、{{ name }}さん</h1>
+  <h1>こんにちは、&=name;さん</h1>
   <form action="/ehtmlpreview" method="post">
     <label>表示名 <input name="name" value="{{ name }}" /></label>
     <button type="submit">表示する</button>
