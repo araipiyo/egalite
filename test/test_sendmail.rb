@@ -1,10 +1,13 @@
 $LOAD_PATH << File.join(File.dirname(__FILE__), '..')
 
 require 'test/unit'
+require 'test/unit/rr'
 require 'lib/egalite/sendmail'
 require 'dkim'
 
 class T_Sendmail < Test::Unit::TestCase
+  include Test::Unit::RR::Adapter
+
   def test_folding
     s = Sendmail.folding('To', "012345678  \n\n  "*20)
     a = s.split(/\n/)
@@ -177,9 +180,19 @@ EOS
     assert_match "DKIM-Signature:", Sendmail.lastmail[0]
   end
   def test_verify_address
-    assert Sendmail.verify_address("test@gmail.com")
-    assert_equal false, Sendmail.verify_address("test@example.jp")
-    assert_equal true, Sendmail.verify_address("test@example.com")
+    dns = Object.new
+    stub(Resolv::DNS).new { dns }
+    records = {
+      ['mail.example', Resolv::DNS::Resource::IN::MX] => Resolv::DNS::Resource::IN::MX.new(10, 'mx.example'),
+      ['web.example', Resolv::DNS::Resource::IN::A] => Resolv::DNS::Resource::IN::A.new('192.0.2.1')
+    }
+    stub(dns).getresource(anything, anything) do |domain, type|
+      records.fetch([domain, type]) { raise Resolv::ResolvError }
+    end
+
+    assert Sendmail.verify_address('test@mail.example')
+    assert_equal false, Sendmail.verify_address('test@missing.example')
+    assert Sendmail.verify_address('test@web.example')
   end
   def test_attachment
     Sendmail.mock = true

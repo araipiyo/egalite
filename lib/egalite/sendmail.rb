@@ -41,7 +41,7 @@ module Sendmail
     len = 78 - h.size - ": ".size
     len2nd = 78 - " ".size
     lines = []
-    line = ""
+    line = +""
     s.strip.split(/\s+/).each { |c| # each word (according to gmail's behavior)
       if (line+c).size > len
         len = len2nd
@@ -59,7 +59,7 @@ module Sendmail
     len = 76 - h.size - ": ".size - bracketsize
     len2nd = 76 - bracketsize
     lines = []
-    line = ""
+    line = +""
     s = s.gsub(/\s+/, ' ').strip
     s.split(//).each { |c| # each character (including multi-byte ones)
       teststr = line+c
@@ -301,7 +301,7 @@ module Sendmail
     boundary = OpenSSL::Random.random_bytes(10).unpack('h*')[0]
     content_type = "multipart/#{type}; boundary=\"#{boundary}\""
     
-    body = ""
+    body = +""
     parts.each { |part|
       body << "--" + boundary
       body << "\n"
@@ -320,7 +320,7 @@ module Sendmail
   end
   def mime_part(body, content_type = nil, filename = nil)
     content_type = "text/plain; charset=UTF-8" unless content_type
-    part = ""
+    part = +""
     if filename
       part << "Content-Type: #{content_type};\n"
       part << mime_header(" name=", filename)

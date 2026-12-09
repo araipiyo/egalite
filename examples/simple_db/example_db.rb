@@ -1,6 +1,7 @@
 require 'rubygems'
 require 'sequel'
-require '../../egalite/egalite'
+require 'egalite'
+require 'rackup'
 require 'digest/md5'
 
 class User < Sequel::Model
@@ -96,7 +97,7 @@ begin
     :db => db,
     :session_handler => Egalite::SessionSequel
   )
-  Rack::Handler::WEBrick.run(egalite, :Port => 4000)
+  Rackup::Handler::WEBrick.run(egalite, Port: 4000)
 ensure
   db.disconnect
 end
