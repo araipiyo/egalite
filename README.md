@@ -138,6 +138,15 @@ URL以外で引き渡されるパラメーター(クエリパラメータやPOST
 
 コントローラ内では、このキャストはraw(string)というメソッドで行えます。
 
+`link_to(title, params)` は、リンク先をハッシュで指定した場合も、URL 文字列で指定した場合と同様に `title` を HTML エスケープするようになりました。
+
+リンク内に HTML を表示する場合は、信頼できる HTML だけを `raw()` で包んでください。利用者が入力した名前などには `raw()` を使わず、そのまま渡してください。`tags.b` などが返す `NonEscapeString` はそのまま HTML として扱われます。
+
+```ruby
+link_to(user.name, :action => :show)
+link_to(raw('<img src="/logo.png" alt="ホーム">'), :action => :index)
+```
+
 ### 自動CSRF対策機能
 
 egaliteには自動でCSRF対策のチェック値を埋め込む機能が付いています。この機能を有効にすると自動でCSRF対策を行うことができます。
