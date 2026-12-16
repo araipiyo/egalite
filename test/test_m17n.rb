@@ -40,6 +40,58 @@ class T_Translation < Test::Unit::TestCase
   def app
     Egalite::Handler.new(:template_path => File.dirname(__FILE__))
   end
+
+  def render_message(message)
+    Egalite::HTMLTemplate.new.handleTemplate(+'&=message;', :message => message)
+  end
+
+  def test_html_placeholders_without_a_language
+    controller = FrenchController.new
+    message = controller.tags.b('{0} {1} {2}')
+    result = controller._(message, ['<x> & y', controller.raw('<i>ok</i>'), controller.tags.b('a & b')])
+
+    assert_instance_of Egalite::NonEscapeString, result
+    assert_equal '<b>&lt;x&gt; &amp; y <i>ok</i> <b>a &amp; b</b></b>', result
+    assert_equal result, render_message(result)
+    assert_equal '<b>{0} {1} {2}</b>', message
+  end
+
+  def test_untranslated_html_escapes_newline_separated_values
+    controller = FrenchController.new
+    french = Egalite::M17N::Translation.lang('fr')
+    message = controller.raw('<b>{1} {0} {1}</b>')
+    result = french.translate_string(controller, :placeholder, message, "A & B\n<x>")
+
+    assert_instance_of Egalite::NonEscapeString, result
+    assert_equal '<b>&lt;x&gt; A &amp; B &lt;x&gt;</b>', result
+  end
+
+  def test_html_preserves_a_single_tag_placeholder
+    controller = FrenchController.new
+    english = Egalite::M17N::Translation.lang('en')
+    message = controller.raw('Hoge {0}.')
+    tag = controller.tags.b('x\&y')
+    result = english.translate_string(controller, :placeholder, message, tag)
+    assert_equal 'Hoge <b>x\&amp;y</b>.', result
+  end
+
+  def test_dictionary_match_uses_the_translated_string_type
+    controller = FrenchController.new
+    french = Egalite::M17N::Translation.lang('fr')
+    result = french.translate_string(controller, :placeholder, controller.raw('Hoge {0}.'), ['A & B'])
+
+    assert_instance_of String, result
+    assert_equal 'A & B Piyo.', result
+    assert_equal 'A &amp; B Piyo.', render_message(result)
+  end
+
+  def test_plain_message_leaves_escaping_to_the_template
+    result = FrenchController.new._('Hello {0}', ['A & B'])
+    assert_instance_of String, result
+    assert_equal 'Hello A & B', result
+    assert_equal 'Hello A &amp; B', render_message(result)
+  end
+
   def test_string_translation
     # English
     get "/french/placeholder"
