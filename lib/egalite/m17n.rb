@@ -1,8 +1,22 @@
 
 module Egalite
   module M17N
-    
-    
+    def self.interpolate(message, values)
+      result = message.dup
+      # String#split drops the NonEscapeString type of a single HTML argument.
+      html_argument = values.is_a?(NonEscapeString)
+      values = values.split(/\n/) if values.is_a?(String)
+      values.each_with_index do |value, i|
+        if result.is_a?(NonEscapeString)
+          value = HTMLTagBuilder.escape_html(value) unless html_argument
+          result.gsub!("{#{i}}") { value }
+        else
+          result.gsub!("{#{i}}", value)
+        end
+      end
+      result
+    end
+
     module Filters
       def before_filter
         # check hostname first to determine which language to serve.
@@ -31,12 +45,10 @@ module Egalite
       end
       def _(str, values = [])
         if @lang
-          str = @lang.translate_string(req.controller_class, req.action_method, str, values)
+          @lang.translate_string(req.controller_class, req.action_method, str, values)
         else
-          str = str.dup
-          values.each_with_index { |s2,i| str.gsub!(/\{#{i}\}/, s2) }
+          M17N.interpolate(str, values)
         end
-        str
       end
     end
     class Controller < Egalite::Controller
@@ -188,10 +200,7 @@ module Egalite
             string = t_string(list, string)
           end
         end
-        string = string.dup
-        placeholders = placeholders.split(/\n/) unless placeholders.is_a?(Array)
-        placeholders.each_with_index { |s2,i| string.gsub!(/\{#{i}\}/, s2) }
-        string
+        M17N.interpolate(string, placeholders)
       end
     end
   end
